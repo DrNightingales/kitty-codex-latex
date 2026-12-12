@@ -308,6 +308,31 @@ output
             wait_for(lambda: copy.called)
             copy.assert_called_once_with(selected)
 
+    def test_square_root_layout_and_copy(self):
+        source = r"\frac{\sqrt{3}}{2}+\sqrt{1+\sqrt{x}}+\sqrt{\frac{a}{b}}"
+        text = f"![$${source}$$](/missing.png)"
+        with self.reader_session(text) as (reader, master, copy, wait_for):
+            for zoom in (1, 1.75):
+                reader.setZoomFactor(zoom)
+                result = []
+                reader.page().runJavaScript(
+                    """Array.from(document.querySelectorAll('msqrt'), root => {
+                        const mark = getComputedStyle(root, '::before');
+                        const box = root.getBoundingClientRect();
+                        const base = root.firstElementChild.getBoundingClientRect();
+                        return mark.clipPath.startsWith('polygon(') &&
+                            box.left < base.left && box.top < base.top &&
+                            box.right >= base.right && box.bottom >= base.bottom;
+                    })""",
+                    1,
+                    result.append,
+                )
+                wait_for(lambda: bool(result))
+                self.assertEqual(result[0], [True] * 4)
+            os.write(master, b"f\r")
+            wait_for(lambda: copy.called)
+            copy.assert_called_once_with(source)
+
     def test_visual_lines(self):
         source = "if x:\n\tprint(x)\n\n# " + "wrapped " * 20 + "tail"
         text = f"# Title\n\n![$$x^2$$](/missing.png)\n\n~~~python\n{source}\n~~~\n\nUse $x$ here."

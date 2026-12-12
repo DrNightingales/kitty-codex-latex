@@ -13,6 +13,25 @@ h2 { font-size: 1.25em; }
 h3 { font-size: 1.1em; }
 math { font: 1.14em "Latin Modern Math", "IBM Plex Math", "DejaVu Math TeX Gyre", math; }
 math[display="block"] { margin: 1.1em auto; font-size: 1.34em; width: max-content; }
+math msqrt:has(> :only-child) {
+    display: flex;
+    align-items: baseline;
+    position: relative;
+    padding: .23em .06em .07em .7em;
+}
+math msqrt:has(> :only-child)::before {
+    content: "";
+    position: absolute;
+    inset: .06em 0 0;
+    pointer-events: none;
+    background: currentColor;
+    clip-path: polygon(
+        .04em calc(100% - .32em), .2em calc(100% - .41em),
+        .34em calc(100% - .12em), .58em 0, 100% 0,
+        100% .052em, .62em .052em, .37em 100%, .31em 100%,
+        .16em calc(100% - .33em), .06em calc(100% - .28em)
+    );
+}
 a, .kw, .cf { color: #82aaff; }
 code { font: .85em/1.5 "FiraCode Nerd Font Mono", monospace; color: #86e1fc; }
 pre { white-space: pre-wrap; background: #1b1d2b; padding: .8em; border-radius: .4em; }
