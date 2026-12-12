@@ -157,6 +157,7 @@ The controls below apply only while the reader is open.
 | `Tab` / `Shift+Tab` | Visit all three kinds in reading order. |
 | `Enter` | Copy the selection or current jump target. A formula copies as LaTeX. |
 | `v` / `Shift+V` | Select characters or whole logical lines. Extend with `j` / `k`. Each display formula counts as one item. |
+| Click a link | Open an HTTP(S) link in the default browser with `xdg-open`, or jump to a `#section` in the reply. Drag to select text instead. |
 | `y`, drag, Copy button | Copy a selection, copy on mouse release or copy the whole listing. |
 | `c` | Read Markdown from the Wayland clipboard. This replaces the preview. |
 
