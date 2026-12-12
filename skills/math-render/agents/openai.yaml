@@ -1,0 +1,4 @@
+interface:
+  display_name: "Math Render"
+  short_description: "Typeset equations for Codex CLI and the Kitty reader"
+  default_prompt: "Use $math-render to show a derivation in readable steps."

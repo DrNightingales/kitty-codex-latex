@@ -1,0 +1,110 @@
+/* Tokyo Night Moon, with an independent measure for long paragraphs. */
+html {
+    background: transparent;
+    color: #c8d3f5;
+    font: 23px/1.5 "IBM Plex Sans", sans-serif;
+    overflow-wrap: anywhere;
+}
+body { margin: auto; width: 80%; padding: 1em 0 2em; }
+body > :first-child { margin-top: 0; }
+h1, h2, h3, h4, h5, h6, strong { color: #ffc777; line-height: 1.25; }
+h1 { font-size: 1.45em; }
+h2 { font-size: 1.25em; }
+h3 { font-size: 1.1em; }
+math { font: 1.14em "Latin Modern Math", "IBM Plex Math", "DejaVu Math TeX Gyre", math; }
+math[display="block"] { margin: 1.1em auto; font-size: 1.34em; width: max-content; }
+a, .kw, .cf { color: #82aaff; }
+code { font: .85em/1.5 "FiraCode Nerd Font Mono", monospace; color: #86e1fc; }
+pre { white-space: pre-wrap; background: #1b1d2b; padding: .8em; border-radius: .4em; }
+pre code { color: inherit; }
+.st, .ch { color: #c3e88d; }
+.dv, .fl, .bn { color: #ff966c; }
+.co { color: #a1aabe; }
+.fu, .bu, .dt { color: #c099ff; }
+blockquote { border-left: .16em solid #82aaff; margin-left: 0; padding-left: 1em; }
+table { border-collapse: collapse; }
+td, th { padding: .3em .6em; border: 1px solid #444a73; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-thumb { background: #545c7e; border-radius: 3px; }
+figure { margin-inline: 0; }
+::selection { color: #ffffff; background: #35558e; }
+
+.reader-listing {
+    margin: 1em 0; border-radius: .4em; background: #2f334d;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+}
+.reader-listing::before {
+    content: attr(data-language); padding-left: 1em; color: #a1aabe;
+    font-size: .82em; user-select: none;
+}
+.reader-listing > button {
+    margin: .4em .65em; padding: .18em .75em; border-radius: .4em;
+    border: 1px solid #545c7e; background: #222436; color: #86e1fc;
+    font: 500 .8em/1.4 "IBM Plex Sans", sans-serif; min-width: 5em;
+    user-select: none;
+}
+.reader-listing > button::after { content: attr(aria-label); }
+.reader-listing > button[aria-label="Copied"] { color: #c3e88d; }
+.reader-listing > pre {
+    grid-column: 1 / -1; margin: 0; padding: .75em; min-width: 0;
+    border-radius: 0 0 .4em .4em;
+}
+.reader-listing pre > code {
+    display: block; position: relative; tab-size: 4;
+    padding-left: calc((var(--digits) + 2.5) * 1ch);
+    counter-reset: line;
+}
+.reader-listing pre > code > span { counter-increment: line; }
+.reader-listing pre > code > span::before {
+    content: counter(line); position: absolute; left: 0;
+    width: calc((var(--digits) + .5) * 1ch); padding-right: .9ch;
+    border-right: 1px solid #444a73; color: #828bb8; text-align: right;
+    user-select: none; pointer-events: none;
+}
+
+.reader-help {
+    position: fixed; inset: 0; z-index: 1; overflow: auto;
+    background: #222436; font-size: .9em;
+}
+.reader-help header {
+    position: sticky; top: 0; padding: .8em 5vw; background: #2f334d;
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: .4em;
+}
+.reader-help header span { color: #c8d3f5; font-size: .9em; }
+.reader-keys {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17em), 1fr));
+    gap: 1em 3vw; margin: 1em 5vw;
+}
+.reader-keys h3 { margin: 0 0 .6em; }
+.reader-keys dl { display: grid; grid-template-columns: auto 1fr; gap: .4em .8em; margin: 0; }
+.reader-keys dt { color: #86e1fc; font: .9em/1.65 "FiraCode Nerd Font Mono", monospace; }
+.reader-keys dd { margin: 0; }
+
+.reader-target {
+    scroll-margin: 1rem;
+    outline: 2px solid #82aaff;
+    outline-offset: .25rem;
+}
+::highlight(reader-copy) { color: #1b1d2b; background-color: #c3e88d; }
+::highlight(reader-lines) { color: #ffffff; background-color: #35558e; }
+.reader-listing pre > code > span.reader-line::before { background: #35558e; color: #fff; }
+.reader-listing pre > code > span.reader-copied::before { background: #c3e88d; color: #1b1d2b; }
+math.reader-line {
+    color: #fff;
+    background: #35558e;
+    box-shadow: 0 0 0 .25rem #35558e;
+}
+math.reader-copied {
+    color: #1b1d2b;
+    background: #c3e88d;
+    box-shadow: 0 0 0 .25rem #c3e88d;
+}
+:is(h1,h2,h3,h4,h5,h6).reader-copied {
+    color: #c3e88d;
+    background-color: #c3e88d1a;
+    outline: 2px solid #c3e88d;
+    outline-offset: .25rem;
+}
+/* Let the formula background show through the individual glyphs. */
+math.reader-line *::highlight(reader-lines),
+math.reader-copied *::highlight(reader-copy) { background-color: transparent; }

@@ -1,0 +1,488 @@
+"""Run with python -B -m unittest discover -s reader -p test_math_reader.py."""
+
+import io
+import json
+import os
+import pty
+import struct
+import tempfile
+import termios
+import tty
+import unittest
+from contextlib import contextmanager
+from fcntl import ioctl
+from pathlib import Path
+from unittest.mock import patch
+
+from math_reader import (
+    Reader,
+    document,
+    match_reply,
+    parse_input,
+    qt_message,
+    reply_pages,
+)
+from PyQt6.QtCore import QEvent, qInstallMessageHandler, qWarning
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
+
+
+class ReaderTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def session(self, name, *texts):
+        path = self.root / name
+        with path.open("w") as stream:
+            for text in texts:
+                payload = {"type": "task_complete", "last_agent_message": text}
+                print(
+                    json.dumps({"type": "event_msg", "payload": payload}), file=stream
+                )
+            stream.write('{"type":"event_msg","payload":{"type":"task_complete"')
+        return path
+
+    def test_wrapped_reply_and_history(self):
+        earlier = "A paragraph from an earlier completed message."
+        latest = r"**Рассмотрим** интеграл от функции на отрезке $[0,1]$."
+        wanted = self.session("one", earlier, latest)
+        other = self.session(
+            "two", "This other conversation belongs to a different pane."
+        )
+        self.assertEqual(list(reply_pages(wanted)), [[earlier, latest]])
+        pane = earlier + "\n• Рассмотрим интеграл от\n  функции на отрезке [0,1]."
+        self.assertEqual(match_reply(pane, [wanted, other])[:2], ([earlier, latest], 1))
+
+    def test_reply_pages_keep_complete_records(self):
+        texts = ["First reply", "Длинный ответ " * 25, "Last reply"]
+        path = self.session("pages", *texts)
+        # Exercise page breaks at and inside JSON records and UTF-8 characters.
+        for size in (1, 31, 127, 512, path.stat().st_size):
+            pages = list(reply_pages(path, page_size=size))
+            self.assertEqual([t for page in reversed(pages) for t in page], texts)
+
+    def test_match_limit_does_not_limit_navigation(self):
+        texts = [f"Reply number {i}" for i in range(25)]
+        latest = "The most recent response in this particular session."
+        path = self.session("many", *texts, latest)
+        history, index, older = match_reply(latest, [path])
+        self.assertEqual(history, texts + [latest])
+        self.assertEqual(index, len(texts))
+        self.assertEqual(list(older), [])
+
+    def test_dont_guess_session(self):
+        text = "This sentence is identical in two conversations."
+        first = self.session("one", text)
+        second = self.session("two", text)
+        self.assertEqual(match_reply(text, [first, second])[:2], ([], 0))
+        self.assertEqual(match_reply("unrelated shell prompt", [first])[:2], ([], 0))
+
+    def test_qt_diagnostics(self):
+        previous = qInstallMessageHandler(qt_message)
+        try:
+            with patch("sys.stderr", new_callable=io.StringIO) as errors:
+                qWarning("GPUInfo not initialized on GpuInfoUpdate")
+                qWarning("Other Qt warning")
+            self.assertNotIn("GPUInfo", errors.getvalue())
+            self.assertIn("Other Qt warning", errors.getvalue())
+        finally:
+            qInstallMessageHandler(previous)
+
+    def test_fragmented_mouse_and_multiple_keys(self):
+        events, partial = parse_input(b"jj\x1b[A\x1b[<0;300;")
+        self.assertEqual(events, [b"j", b"j", b"\x1b[A"])
+        events, partial = parse_input(partial + b"70M\x1b[<32;310;70M\x1b[<0;320;70my")
+        self.assertEqual(partial, b"")
+        self.assertEqual(
+            events, [b"\x1b[<0;300;70M", b"\x1b[<32;310;70M", b"\x1b[<0;320;70m", b"y"]
+        )
+        self.assertEqual(parse_input(b"\x1b"), ([], b"\x1b"))
+
+    @contextmanager
+    def reader_session(self, text):
+        # Exercise Qt's actual text layout. Do not write to the real clipboard.
+        with (
+            patch.dict(
+                os.environ,
+                QT_QPA_PLATFORM="offscreen",
+                QT_SCALE_FACTOR="1",
+                QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu",
+            ),
+            patch("math_reader.draw"),
+            patch("math_reader.copy_text") as copy,
+        ):
+            # Qt WebEngine needs one QApplication for the whole test process.
+            ReaderTests.app = QApplication.instance() or QApplication(["reader-test"])
+            master, slave = pty.openpty()
+            self.addCleanup(os.close, master)
+            self.addCleanup(os.close, slave)
+            tty.setraw(slave)
+            ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 23, 50, 1250, 805))
+            reader = Reader(slave, [text], 0)
+            try:
+
+                def wait_for(condition):
+                    for _ in range(250):
+                        if condition():
+                            return
+                        QTest.qWait(20)
+                    self.fail("Reader timed out")
+
+                wait_for(lambda: reader.loaded)
+                yield reader, master, copy, wait_for
+            finally:
+                reader.close()
+                reader.deleteLater()
+                self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    def test_reader_input(self):
+        text = "## Select this heading\n\n" + "Some text.\n\n" * 40
+        with self.reader_session(text) as (reader, master, copy, wait_for):
+            os.write(master, b"vwwy")
+            wait_for(lambda: copy.called)
+            self.assertEqual(copy.call_args.args[0].strip(), "Select this")
+            copy.reset_mock()
+            os.write(master, b"\x1b[<0;130;56M\x1b[<32;350;56M\x1b[<0;350;56m")
+            wait_for(lambda: copy.called)
+            self.assertIn("Select", copy.call_args.args[0])
+            # Kitty supplies the background. The reader draws opaque glyphs.
+            frame = reader.grab().toImage()
+            self.assertEqual(frame.pixelColor(5, 5).alpha(), 0)
+            self.assertTrue(
+                any(
+                    frame.pixelColor(x, y).alpha() == 255
+                    for y in range(25, 100, 2)
+                    for x in range(130, 450, 2)
+                )
+            )
+            os.write(master, b"\x1b[<65;150;56M")
+            wait_for(lambda: reader.page().scrollPosition().y() > 0)
+            os.write(master, b"gg")
+            wait_for(lambda: reader.page().scrollPosition().y() == 0)
+
+    def test_history_reload_keeps_controls_and_queued_input(self):
+        older = "## Older\n\n~~~python\nprint(42)\n~~~\n\n" + "Line\n\n" * 50
+        latest = "## Latest\n\n" + "Text\n\n" * 50
+        with self.reader_session(latest) as (reader, master, copy, wait_for):
+            reader.history = [older, latest]
+            reader.index = 1
+
+            def check_page(index, blocks):
+                wait_for(lambda: reader.index == index and reader.loaded)
+                result = []
+                reader.page().runJavaScript(
+                    "[typeof scrollReader, document.querySelectorAll('.reader-listing').length, document.querySelector('h2').textContent]",
+                    1,
+                    result.append,
+                )
+                wait_for(lambda: bool(result))
+                self.assertEqual(
+                    result[0], ["function", blocks, ("Older", "Latest")[index]]
+                )
+
+            os.write(master, b"[")
+            check_page(0, 1)
+            os.write(master, b"j")
+            wait_for(lambda: reader.page().scrollPosition().y() > 0)
+            os.write(master, b"]j")
+            check_page(1, 0)
+            wait_for(lambda: reader.page().scrollPosition().y() > 0)
+
+            # A burst can span several new JS contexts before the copy.
+            os.write(master, b"[][x\r")
+            wait_for(lambda: copy.called)
+            copy.assert_called_once_with("print(42)")
+            check_page(0, 1)
+
+    def test_history_across_compaction(self):
+        first = "## First reply before compaction"
+        latest = "## Latest response after a large compaction record"
+        path = self.session("compacted", first)
+        # The session fixture ends in an incomplete line. Skip it too.
+        with path.open("ab") as stream:
+            stream.write(b'\n{"type":"compacted","payload":{"data":"')
+            stream.write(b"x" * (9 * 1024**2))
+            stream.write(b'"}}\n')
+            stream.write(self.session("tail", latest).read_bytes())
+        with self.reader_session(latest) as (reader, master, copy, wait_for):
+            reader.history, reader.index, reader.older = match_reply(latest, [path])
+            self.assertEqual(reader.history, [latest])
+            for keys, expected in [(b"[", first), (b"]", latest), (b"[][", first)]:
+                copy.reset_mock()
+                os.write(master, keys + b"n\r")
+                wait_for(lambda: copy.called)
+                copy.assert_called_once_with(expected.removeprefix("## "))
+                self.assertEqual(reader.history, [first, latest])
+
+    def test_jumps_in_reading_order(self):
+        text = r"""# First
+
+Inline $x$ and inline code `ignored`.
+
+$$x^2$$
+
+~~~python
+print(1)
+~~~
+
+### Second
+
+![$$y^2$$](/tmp/missing.png)
+
+~~~
+output
+~~~
+"""
+        with self.reader_session(text) as (reader, master, copy, wait_for):
+
+            def target():
+                result = []
+                reader.page().runJavaScript(
+                    "Array.from(document.querySelectorAll(jumpSelectors.all)).indexOf(document.querySelector('.reader-target'))",
+                    1,
+                    result.append,
+                )
+                wait_for(lambda: bool(result))
+                return result[0]
+
+            for key, index in [
+                (b"n", 0),
+                (b"n", 3),
+                (b"p", 0),
+                (b"f", 1),
+                (b"f", 4),
+                (b"F", 1),
+                (b"x", 2),
+                (b"x", 5),
+                (b"X", 2),
+                (b"\t", 3),
+                (b"\x1b[Z", 2),
+                (b"X", 5),
+                (b"\t", 0),
+                (b"\x1b[Z", 5),
+            ]:
+                os.write(master, key)
+                wait_for(lambda expected=index: target() == expected)
+            os.write(master, b"gg")
+            wait_for(lambda: target() == -1)
+            os.write(master, b"p")
+            wait_for(lambda: target() == 3)
+            copy.assert_not_called()
+
+    def test_enter_copies_selected_text_or_jump_target(self):
+        text = "# First heading\n\n![$$x^2$$](/missing.png)\n\n~~~python\nif x:\n    print(x)\n~~~"
+        with self.reader_session(text) as (reader, master, copy, wait_for):
+
+            def feedback():
+                result = []
+                reader.page().runJavaScript(
+                    """document.querySelector('.reader-copied')?.localName ||
+                       (CSS.highlights.has('reader-copy') ? 'selection' : '')""",
+                    1,
+                    result.append,
+                )
+                wait_for(lambda: bool(result))
+                return result[0]
+
+            for keys, expected, flash in [
+                (b"n\r", "First heading", "h1"),
+                (b"f\r", "x^2", "math"),
+                (b"x\r", "if x:\n    print(x)", ""),
+                (b"nv\r", "F", "selection"),
+            ]:
+                copy.reset_mock()
+                os.write(master, keys)
+                wait_for(lambda: copy.called)
+                copy.assert_called_once_with(expected)
+                self.assertEqual(feedback(), flash)
+                wait_for(lambda: not feedback())
+            copy.reset_mock()
+            os.write(master, b"\x1b[<0;130;56M\x1b[<0;290;56m")
+            wait_for(lambda: copy.called)
+            selected = copy.call_args.args[0]
+            self.assertIn("First", selected)
+            copy.reset_mock()
+            os.write(master, b"\r")
+            wait_for(lambda: copy.called)
+            copy.assert_called_once_with(selected)
+
+    def test_visual_lines(self):
+        source = "if x:\n\tprint(x)\n\n# " + "wrapped " * 20 + "tail"
+        text = f"# Title\n\n![$$x^2$$](/missing.png)\n\n~~~python\n{source}\n~~~\n\nUse $x$ here."
+        with self.reader_session(text) as (reader, master, copy, wait_for):
+            for keys, expected in [
+                (b"Vy", "Title"),
+                (b"fV\r", "x^2"),
+                (b"xVjy", "if x:\n\tprint(x)"),
+                (b"xVjjjy", source),
+                (b"xVkk\r", "Title\nx^2\nif x:"),
+                (b"fV\x1b[B\x1b[Ay", "x^2"),
+                (b"xVGy", source + "\nUse $x$ here."),
+                (b"xVgy", "Title\nx^2\nif x:"),
+                (b"VjVx\r", source),
+                (b"Vj\x1bf\r", "x^2"),
+            ]:
+                with self.subTest(keys=keys):
+                    copy.reset_mock()
+                    os.write(master, keys)
+                    wait_for(lambda: copy.called)
+                    copy.assert_called_once_with(expected)
+                    self.assertFalse(reader.visual)
+
+    def test_partial_formula_selection_copies_latex(self):
+        formula = r"xyz + \frac{1}{y}"
+        with self.reader_session("$$" + formula + "$$") as (
+            reader,
+            master,
+            copy,
+            wait_for,
+        ):
+            points = []
+            reader.page().runJavaScript(
+                """[...document.querySelectorAll('math mi')].slice(0, 2).map(node => {
+                    const r = node.getBoundingClientRect();
+                    return [r.left + 1, r.top + r.height / 2];
+                })""",
+                1,
+                points.append,
+            )
+            wait_for(lambda: bool(points))
+            zoom = reader.zoomFactor()
+            start, end = [
+                f"{round(x * zoom) + 1};{round(y * zoom) + 1}" for x, y in points[0]
+            ]
+            # Drag over the first variable, then copy the same selection with Enter.
+            os.write(master, f"\x1b[<0;{start}M\x1b[<32;{end}M\x1b[<0;{end}m".encode())
+            wait_for(lambda: copy.called)
+            copy.assert_called_once_with(formula)
+            copy.reset_mock()
+            os.write(master, b"\r")
+            wait_for(lambda: copy.called)
+            copy.assert_called_once_with(formula)
+
+    def test_shortcut_help_keeps_reply_position(self):
+        with self.reader_session("Paragraph.\n\n" * 50) as (
+            reader,
+            master,
+            copy,
+            wait_for,
+        ):
+
+            def help_state():
+                result = []
+                reader.page().runJavaScript(
+                    "document.querySelector('.reader-help')?.scrollTop ?? -1",
+                    1,
+                    result.append,
+                )
+                wait_for(lambda: bool(result))
+                return result[0]
+
+            os.write(master, b"jj")
+            wait_for(lambda: reader.page().scrollPosition().y() > 0)
+            position = reader.page().scrollPosition()
+            for close in (b"?", b"q", b"\x1b"):
+                os.write(master, b"?")
+                wait_for(lambda: reader.help_open)
+                self.assertEqual(help_state(), 0)
+                os.write(master, b"G")
+                wait_for(lambda: help_state() > 0)
+                os.write(master, close)
+                wait_for(lambda: not reader.help_open)
+                self.assertEqual(help_state(), -1)
+                self.assertEqual(reader.page().scrollPosition(), position)
+            copy.assert_not_called()
+
+    def test_code_copy_and_selection(self):
+        source = 'if 1 < 3:\n\tprint("test")\n\n# ' + "wrap " * 16 + "here"
+        output = "  text\n\n  more"
+        text = f"~~~python\n{source}\n~~~\n\n~~~\n{output}\n~~~"
+        with self.reader_session(text) as (reader, master, copy, wait_for):
+
+            def evaluate(script):
+                result = []
+                reader.page().runJavaScript(script, 1, result.append)
+                wait_for(lambda: bool(result))
+                return result[0]
+
+            def pixel(x, y):
+                return f"{round(x * reader.zoomFactor()) + 1};{round(y * reader.zoomFactor()) + 1}"
+
+            # Drag across two lines of a larger listing, including a tab.
+            points = evaluate("""(() => {
+                const lines = document.querySelectorAll('pre code > span');
+                const a = lines[0].getBoundingClientRect();
+                const b = lines[1].getBoundingClientRect();
+                return [[a.left + 1, a.top + a.height/2], [b.right - 1, b.top + b.height/2]];
+            })()""")
+            start, end = [pixel(*point) for point in points]
+            os.write(master, f"\x1b[<0;{start}M\x1b[<32;{end}M\x1b[<0;{end}m".encode())
+            wait_for(lambda: copy.called)
+            copy.assert_called_once_with(source.split("\n\n")[0])
+
+            for index, expected in enumerate([source, output]):
+                # Use the button's actual position at non-default zoom.
+                x, y = evaluate(f"""(() => {{
+                    const button = document.querySelectorAll('button')[{index}];
+                    button.scrollIntoView({{block: 'center'}});
+                    const r = button.getBoundingClientRect();
+                    return [r.x + r.width / 2, r.y + r.height / 2];
+                }})()""")
+                coords = pixel(x, y)
+                copy.reset_mock()
+                os.write(master, f"\x1b[<0;{coords}M\x1b[<0;{coords}m".encode())
+                wait_for(lambda: copy.called)
+                copy.assert_called_once_with(expected)
+                self.assertEqual(
+                    evaluate(f"document.querySelectorAll('button')[{index}].ariaLabel"),
+                    "Copied",
+                )
+                # Native selection and the y key must exclude generated labels.
+                evaluate(f"""(() => {{
+                    const range = document.createRange();
+                    range.selectNodeContents(document.querySelectorAll('pre code')[{index}]);
+                    getSelection().removeAllRanges();
+                    getSelection().addRange(range);
+                }})()""")
+                copy.reset_mock()
+                os.write(master, b"y")
+                wait_for(lambda: copy.called)
+                copy.assert_called_once_with(expected)
+
+    def test_math_and_code(self):
+        body = document(r"""
+For \(a \ne 0\) take $x^2$.
+
+$$
+\frac{\sqrt{x}}{2}
+$$
+
+\[
+\begin{pmatrix}a & b \\ c & d\end{pmatrix}
+\]
+
+```python
+print("$x^2$")
+```
+
+<script>alert(1)</script>
+![image](https://example.invalid/x)
+""")
+        self.assertEqual(body.count("<math "), 4)
+        for tag in (
+            "<msqrt",
+            "<mfrac",
+            "<mtable",
+            "<pre",
+            "$x^2$",
+            "default-src 'none'",
+        ):
+            self.assertIn(tag, body)
+        self.assertNotIn("<script", body)
+        self.assertNotIn("<img", body)
+
+
+if __name__ == "__main__":
+    unittest.main()
