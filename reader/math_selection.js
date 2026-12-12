@@ -187,12 +187,17 @@ function selectedFormula(selection) {
 }
 
 let pressedButton;
+let pressedLink;
 function handlePointer(x, y, phase) {
     const hit = document.elementFromPoint(x, y);
+    const link = hit?.closest('a[href]');
     if (phase === 'press') {
         clearJump();
         if (lineSelection) cancelSelection();
         pressedButton = listings.has(hit) ? hit : null;
+        pressedLink = link;
+    } else if (phase === 'drag') {
+        pressedLink = null;
     }
     if (pressedButton) {
         if (phase !== 'release') return;
@@ -204,6 +209,14 @@ function handlePointer(x, y, phase) {
     selectAt(x, y, phase !== 'press');
     if (phase === 'release') {
         const selection = getSelection();
+        const clicked = link && link === pressedLink && selection.isCollapsed;
+        pressedLink = null;
+        if (clicked) {
+            const href = link.getAttribute('href');
+            if (!href.startsWith('#')) return {href};
+            document.getElementById(href.slice(1))?.scrollIntoView();
+            return;
+        }
         const math = selectedFormula(selection);
         return math ? formulaText(math) : selection.toString();
     }
@@ -260,7 +273,8 @@ shortcuts.innerHTML = [
     '<dt>Space / b</dt><dd>Page down / up</dd>',
     '<dt>Ctrl+D / Ctrl+U</dt><dd>Half page ↓ / ↑</dd>',
     '<dt>gg / G</dt><dd>Top / bottom</dd>',
-    '<dt>Wheel</dt><dd>Scroll</dd></dl></section>',
+    '<dt>Wheel</dt><dd>Scroll</dd>',
+    '<dt>Click link</dt><dd>Open in browser or jump to section</dd></dl></section>',
     '<section><h3>Jump next / previous</h3><dl>',
     '<dt>n / p</dt><dd>Heading</dd>',
     '<dt>f / F</dt><dd>Display formula</dd>',

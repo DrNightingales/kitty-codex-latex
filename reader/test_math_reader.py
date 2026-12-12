@@ -19,6 +19,7 @@ from math_reader import (
     document,
     match_reply,
     parse_input,
+    pointer_result,
     qt_message,
     reply_pages,
 )
@@ -136,6 +137,70 @@ class ReaderTests(unittest.TestCase):
                 reader.close()
                 reader.deleteLater()
                 self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    def test_bare_link_outside_code(self):
+        body = document("https://example.org/one and `https://example.org/two`")
+        self.assertIn('href="https://example.org/one"', body)
+        self.assertNotIn('href="https://example.org/two"', body)
+
+    def test_web_link_dispatch(self):
+        url = "https://example.org/a%20b?x=1&y=2#part"
+        with (
+            patch("math_reader.XDG_OPEN", "/usr/bin/xdg-open"),
+            patch("math_reader.QProcess") as process,
+            patch("math_reader.copy_text") as copy,
+        ):
+            pointer_result(url)
+            copy.assert_called_once_with(url)
+            for href in (
+                "file:///tmp/test",
+                "javascript:alert(1)",
+                "data:text/plain,test",
+                "//example.org",
+                "https:///missing-host",
+                "http://bad host",
+                "#part",
+            ):
+                pointer_result({"href": href})
+            process.assert_not_called()
+            pointer_result({"href": url})
+            opener = process.return_value
+            opener.setProgram.assert_called_once_with("/usr/bin/xdg-open")
+            opener.setArguments.assert_called_once_with([url])
+            opener.startDetached.assert_called_once_with()
+            self.assertEqual(copy.call_count, 1)
+
+    def test_link_click_and_drag(self):
+        url = "https://example.org/page?x=1&y=2#part"
+        text = f"[**Select this link**]({url})"
+        with (
+            self.reader_session(text) as (reader, master, copy, wait_for),
+            patch("math_reader.XDG_OPEN", "/usr/bin/xdg-open"),
+            patch("math_reader.QProcess") as process,
+        ):
+            points = []
+            reader.page().runJavaScript(
+                """(() => {
+                    const box = document.querySelector('a strong').getBoundingClientRect();
+                    return [box.left + 1, box.right - 1, box.top + box.height / 2];
+                })()""",
+                1,
+                points.append,
+            )
+            wait_for(lambda: bool(points))
+            left, right, middle = [
+                round(value * reader.zoomFactor()) + 1 for value in points[0]
+            ]
+            start, end = f"{left};{middle}", f"{right};{middle}"
+            os.write(master, f"\x1b[<0;{start}M\x1b[<0;{start}m".encode())
+            opener = process.return_value
+            wait_for(lambda: opener.startDetached.called)
+            opener.setArguments.assert_called_once_with([url])
+            copy.assert_not_called()
+            os.write(master, f"\x1b[<0;{start}M\x1b[<32;{end}M\x1b[<0;{end}m".encode())
+            wait_for(lambda: copy.called)
+            copy.assert_called_once_with("Select this link")
+            opener.startDetached.assert_called_once_with()
 
     def test_reader_input(self):
         text = "## Select this heading\n\n" + "Some text.\n\n" * 40

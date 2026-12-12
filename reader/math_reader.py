@@ -24,9 +24,12 @@ from PyQt6.QtCore import (
     QByteArray,
     QEvent,
     QIODevice,
+    QProcess,
+    QProcessEnvironment,
     QSocketNotifier,
     Qt,
     QTimer,
+    QUrl,
     qFormatLogMessage,
     qInstallMessageHandler,
 )
@@ -40,11 +43,16 @@ from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QApplication
 
 CSS = Path(__file__).with_suffix(".css").read_text()
-FORMAT = "markdown-raw_tex-raw_html-raw_attribute-yaml_metadata_block+tex_math_single_backslash"
+FORMAT = (
+    "markdown-raw_tex-raw_html-raw_attribute-yaml_metadata_block"
+    "+tex_math_single_backslash+autolink_bare_uris"
+)
 MAX_INPUT = 256 * 1024
 TOOL_PATH = "/usr/local/bin:/usr/bin:/bin"
 PANDOC = shutil.which("pandoc", path=TOOL_PATH)
 WL_PASTE = shutil.which("wl-paste", path=TOOL_PATH)
+XDG_OPEN = shutil.which("xdg-open", path=TOOL_PATH)
+DESKTOP_ENV = QProcessEnvironment.systemEnvironment()
 
 
 def open_sessions():
@@ -333,6 +341,23 @@ def copy_text(text):
         sys.stdout.buffer.flush()
 
 
+def pointer_result(result):
+    if isinstance(result, str):
+        copy_text(result)
+    elif XDG_OPEN and isinstance(result, dict) and isinstance(result.get("href"), str):
+        url = QUrl(result["href"], QUrl.ParsingMode.StrictMode)
+        if not url.isValid() or url.scheme() not in ("http", "https") or not url.host():
+            return
+        opener = QProcess()
+        opener.setProgram(XDG_OPEN)
+        opener.setArguments([url.toString(QUrl.ComponentFormattingOption.FullyEncoded)])
+        opener.setProcessEnvironment(DESKTOP_ENV)
+        opener.setStandardInputFile(QProcess.nullDevice())
+        opener.setStandardOutputFile(QProcess.nullDevice())
+        opener.setStandardErrorFile(QProcess.nullDevice())
+        opener.startDetached()
+
+
 class Reader(QWebEngineView):
     def __init__(self, fd, history=None, index=0, *, initial=None):
         super().__init__()
@@ -487,7 +512,7 @@ class Reader(QWebEngineView):
             script = f"handlePointer({(x - 1) / zoom}, {(y - 1) / zoom}, '{phase}')"
             if released:
                 self.dragging = False
-                self.page().runJavaScript(script, 1, copy_text)
+                self.page().runJavaScript(script, 1, pointer_result)
             else:
                 self.page().runJavaScript(script, 1)
 
