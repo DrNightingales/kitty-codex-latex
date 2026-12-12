@@ -186,6 +186,17 @@ function selectedFormula(selection) {
     return element?.closest('math');
 }
 
+function sectionTarget(fragment) {
+    const literal = document.getElementById(fragment);
+    if (literal || !fragment.includes('%')) return literal;
+    try {
+        return document.getElementById(decodeURIComponent(fragment));
+    } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+        return null;
+    }
+}
+
 let pressedButton;
 let pressedLink;
 function handlePointer(x, y, phase) {
@@ -214,7 +225,7 @@ function handlePointer(x, y, phase) {
         if (clicked) {
             const href = link.getAttribute('href');
             if (!href.startsWith('#')) return {href};
-            document.getElementById(href.slice(1))?.scrollIntoView();
+            sectionTarget(href.slice(1))?.scrollIntoView();
             return;
         }
         const math = selectedFormula(selection);

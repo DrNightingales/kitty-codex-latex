@@ -202,6 +202,33 @@ class ReaderTests(unittest.TestCase):
             copy.assert_called_once_with("Select this link")
             opener.startDetached.assert_called_once_with()
 
+    def test_section_link_fragments(self):
+        text = "[Go](#caf%C3%A9)\n\n" + "Line\n\n" * 45 + "# Café"
+        with self.reader_session(text) as (reader, master, copy, wait_for):
+            results = []
+            reader.page().runJavaScript(
+                """(() => {
+                    const link = document.querySelector('a');
+                    const target = document.getElementById('café');
+                    function click() {
+                        scrollTo(0, 0);
+                        const {x, y} = link.getBoundingClientRect();
+                        handlePointer(x + 5, y + 5, 'press');
+                        handlePointer(x + 5, y + 5, 'release');
+                        return target.getBoundingClientRect().top < innerHeight;
+                    }
+                    const encoded = click();
+                    link.setAttribute('href', '#café');
+                    const literal = click();
+                    link.setAttribute('href', '#caf%C3');
+                    return [encoded, literal, click()];
+                })()""",
+                1,
+                results.append,
+            )
+            wait_for(lambda: bool(results))
+            self.assertEqual(results[0], [True, True, False])
+
     def test_reader_input(self):
         text = "## Select this heading\n\n" + "Some text.\n\n" * 40
         with self.reader_session(text) as (reader, master, copy, wait_for):
