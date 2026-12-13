@@ -76,26 +76,98 @@ NOTATION
 """
 # Match each command and its arguments before invoking a tool on a saved score.
 SETTINGS = re.compile(
-    r"(?:\\setclef1\{[06]\})?"
+    r"(?:(?P<pair>\\setstaffs1(?:2|\{2\}))(?:\\setclef1\{[06]{2}\})?"
+    r"|(?:\\setclef1\{[06]\})?)"
     r"(?:\\generalsignature\{-?[0-7]\})?"
     r"(?:\\generalmeter\{\\meterfrac[1-9][248]\})?"
 )
-GROUP = re.compile(
-    r"\\(?:notes|Notes|NOtes|NOTes|NOTEs)"
-    r"(?:\\(?:(?:wh|[hq][aul]|c{1,2}[aul]|z[qh])\{[A-Na-u]+\}"
-    r"|(?:sh|fl|na|[qh]ap)\{[A-Na-u]\}|qp|ds|qs|hpause|pause))+"
-    r"\\en"
+GROUP = re.compile(r"\\(?:notes|Notes|NOtes|NOTes|NOTEs)(.*?)\\en")
+PITCH = r"(?:[A-Na-u]|\{[A-Na-u]\})"
+PITCHES = r"(?:[A-Na-u]|\{[A-Na-u]+\})"
+DYNAMIC = r"\\(?:p{1,4}|f{1,4}|mp|mf|fp|sF|sfz|sfzp)"
+MARK = re.compile(
+    r"\\(?:"
+    r"(?:wh|[hq][aul]|c{1,2}[aul]|z[qh])\{[A-Na-u]+\}"
+    r"|(?:sh|fl|na|[qh]ap|z[hqc][ul]|[ul](?:sfz?|st|p{1,2}z|pzst)|triolet)\{[A-Na-u]\}"
+    r"|qp|ds|qs|hpause|pause|sk"
+    rf"|xtuplet(?:[2-9]|\{{[2-9]\}}){PITCH}"
+    rf"|[zc]char\{{-?(?:[0-9]|1[0-9])\}}\{{{DYNAMIC}\}}"
+    rf"|[zc]charnote\{{[A-Na-u]\}}\{{{DYNAMIC}\}}"
+    r")"
 )
+# MusiXTeX allocates six beam IDs and a separate pool of six for ties/slurs.
+BEAM_START = re.compile(r"\\ib{1,2}([ul])([0-5])" + PITCH + r"(?:[0-9]|\{-?[0-9]\})")
+BEAM_NOTE = re.compile(r"\\z?qb([0-5])" + PITCHES)
+BEAM_END = re.compile(r"\\tq([ulhb])([0-5])" + PITCH)
+# A separate beam end must immediately precede the last note on that beam.
+BEAM_STOP = re.compile(r"\\tb([ul])([0-5])\\qb\2" + PITCH)
+CURVE_START = re.compile(r"\\i(tie|slur)[ud]([0-5])" + PITCH)
+TIE_END = re.compile(r"\\t(tie)([0-5])")
+SLUR_END = re.compile(r"\\t(slur)([0-5])" + PITCH)
+
+
+def check_staff(staff, beams, curves):
+    if not staff:
+        raise ValueError("empty staff")
+    pos = 0
+    while pos < len(staff):
+        if match := MARK.match(staff, pos):
+            pos = match.end()
+            continue
+        if match := BEAM_START.match(staff, pos):
+            direction, slot = match.groups()
+            if slot in beams:
+                raise ValueError("beam already open")
+            beams[slot] = direction
+        elif match := BEAM_NOTE.match(staff, pos):
+            if match[1] not in beams:
+                raise ValueError("note outside a beam")
+        elif match := BEAM_END.match(staff, pos) or BEAM_STOP.match(staff, pos):
+            direction, slot = match.groups()
+            expected = "u" if direction in "uh" else "l"
+            if beams.pop(slot, None) != expected:
+                raise ValueError("unmatched beam ending")
+        elif match := CURVE_START.match(staff, pos):
+            kind, slot = match.groups()
+            if slot in curves:
+                raise ValueError("tie or slur already open")
+            curves[slot] = kind
+        elif match := TIE_END.match(staff, pos) or SLUR_END.match(staff, pos):
+            kind, slot = match.groups()
+            if curves.pop(slot, None) != kind:
+                raise ValueError("unmatched tie or slur ending")
+        else:
+            raise ValueError("unsupported MusiXTeX command or argument")
+        pos = match.end()
 
 
 def score_source(tex):
     if not tex or len(tex) > 512:
         raise ValueError("use one short MusiXTeX excerpt per line")
-    settings = SETTINGS.match(tex).group()
-    music = tex[len(settings) :]
+    prefix = SETTINGS.match(tex)
+    settings = prefix.group()
+    music = tex[prefix.end() :]
+    paired = bool(prefix["pair"])
+    if paired:
+        # Keep a grand staff within the same preview height as a single staff.
+        settings = "\\smallmusicsize\n" + settings
+    beams, curves = {}, {}
     for bar in music.split(r"\bar"):
-        if not bar or GROUP.sub("", bar):
-            raise ValueError(r"expected MusiXTeX groups like \Notes\qa{cdef}\en")
+        if not bar:
+            raise ValueError("empty measure")
+        pos = 0
+        while pos < len(bar):
+            group = GROUP.match(bar, pos)
+            if not group:
+                raise ValueError(r"expected MusiXTeX groups like \Notes\qa{cdef}\en")
+            staves = group[1].split("|")
+            if len(staves) != (2 if paired else 1):
+                raise ValueError("staff count does not match the score settings")
+            for staff in staves:
+                check_staff(staff, beams, curves)
+            pos = group.end()
+    if beams or curves:
+        raise ValueError("unclosed beam, tie or slur")
     return SCORE_TEMPLATE.replace("SETTINGS", settings).replace("NOTATION", music)
 
 

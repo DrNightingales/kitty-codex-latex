@@ -41,8 +41,9 @@ stay under `$XDG_CACHE_HOME/codex/math-render` or `~/.cache/codex/math-render`.
 
 ## Musical scores
 
-For staff notation, compose a short single-staff MusiXTeX excerpt yourself.
-Use one line per image, without spaces, dollar signs or a document wrapper.
+For staff notation, compose a short MusiXTeX excerpt for one or two staves.
+Write the music yourself. Use up to 512 characters per line, one image per
+line. Omit spaces, dollar signs and the document wrapper.
 Keep requested source, quotations and other notation formats intact. Never
 pass untrusted TeX to this helper.
 
@@ -63,6 +64,68 @@ MUSIC
 - Treble clef is the default. Optional prefixes go in this order, for
   example `\setclef1{6}\generalsignature{-2}\generalmeter{\meterfrac34}`
   for bass clef, two flats and three-quarter time.
+
+### Beams and tuplets
+
+Open an upward beam with `\ibu0c2`. The arguments are the beam ID,
+starting pitch and slope. Use `\ibl` for downward stems. Double the `b`
+for sixteenths. Write a negative slope in braces, as in `\ibbl0j{-2}`.
+Use `\qb` for notes on the beam and `\tqu` or `\tql` for its last note.
+The first line below ends with `\tqu`. The second uses the equivalent
+`\tbu` followed by `\qb`.
+
+Place `\triolet{n}` above a triplet or `\xtuplet5p` above a quintuplet.
+The last pitch sets the number's height. For `\xtuplet` use 2 through 9.
+Count the notes and set their spacing yourself.
+
+```tex
+\Notes\triolet{n}\ibu0c2\qb0{cd}\tqu0e\en
+\notes\xtuplet5p\ibbu0c2\qb0{cdef}\tbu0\qb0g\en
+```
+
+### Ties and slurs
+
+Start a tie with `\itieu` above or `\itied` below the note. End it with
+`\ttie` before the same pitch. For a slur, use `\isluru` or `\islurd`
+and give `\tslur` the ending pitch. Use IDs 0 through 5. Ties and slurs
+share IDs. Beams have their own set. Close each before the excerpt ends.
+
+```tex
+\Notes\itied0c\qu{c}\en\bar\Notes\ttie0\qu{c}\islurd0d\qu{de}\tslur0f\qu{f}\en
+```
+
+### Articulations and dynamics
+
+Put the mark before its note. The first example shows an accent, tenuto,
+staccato and marcato. Replace the initial `u` with `l` for marks below.
+For dynamics, `\zchar{-5}{\mp}` places mezzo piano five staff steps
+below the bottom line. Adjust the height to clear the stems. Use `\p`
+through `\pppp`, `\f` through `\ffff`, `\mp`, `\mf`, `\fp`, `\sF`,
+`\sfz` or `\sfzp` inside the second argument.
+
+```tex
+\Notes\usf{j}\ql{j}\ust{k}\ql{k}\upz{l}\ql{l}\usfz{m}\ql{m}\en
+\Notes\zchar{-5}{\mp}\qa{ef}\zchar{-5}{\sfz}\qa{gh}\en
+```
+
+### Voices and staves
+
+For two voices on one staff, place a note without advancing time, then
+write the other voice at the same position. Use `\zhl`, `\zql` or `\zcl`
+for downward stems and `\zhu`, `\zqu` or `\zcu` for upward stems.
+Use `\zqb` for a beamed note. In the first line the lower voice holds
+a half note while the upper voice plays two quarters.
+
+For two staves, put `\setstaffs1{2}` before the clefs. Write the lower
+staff first, then `|` and the upper staff in every group. `\setclef1{60}`
+gives bass below and treble above. Use `\sk` to advance one position
+without printing a note. In the second line it aligns the second bass
+note with the third treble note.
+
+```tex
+\Notes\zhl{e}\qu{ij}\zql{f}\qu{k}\zql{g}\qu{l}\en
+\setstaffs1{2}\setclef1{60}\Notes\ha{L}\sk\ha{N}|\qa{efgh}\en
+```
 
 Paste each returned Markdown image verbatim in its own paragraph. Keep
 the MusiXTeX label and the backticks in the alt text. Split long passages

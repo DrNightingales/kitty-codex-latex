@@ -148,10 +148,25 @@ python3 -I skills/math-render/scripts/render.py --score <<'MUSIC'
 MUSIC
 ```
 
-Use one single-staff excerpt per line, up to 512 characters. The helper
-wraps each excerpt in `\startextract` and `\endextract`. The [skill guide](skills/math-render/SKILL.md#musical-scores)
-covers pitches, chords, rests and optional clef, key and meter settings.
-Split long passages at bar lines. The renderer does not check the beat count.
+Use one excerpt per line, up to 512 characters. The helper wraps the music
+in `\startextract` and `\endextract`. Split long passages at bar lines.
+The renderer does not check the beat count.
+
+For a piano excerpt, put the bass part before `|` and the treble part
+after it. Here the right hand plays four beamed eighth notes and a
+half note. The left hand plays two half notes. Each `\sk` advances one
+position so the hands start their last note together.
+
+```sh
+python3 -I skills/math-render/scripts/render.py --score <<'MUSIC'
+\setstaffs1{2}\setclef1{60}\Notes\ha{L}\sk\sk\sk\ha{N}|\zchar{-6}{\mf}\ibu0c2\qb0{cde}\tqu0f\ha{g}\en
+MUSIC
+```
+
+The [skill guide](skills/math-render/SKILL.md#musical-scores) includes
+examples of ties, slurs, triplets and other tuplets, accents, articulations,
+dynamics and two voices on one staff. Two-staff scores use MusiXTeX's
+smaller staff size to fit the preview.
 
 Keep each Markdown image in its own paragraph. The reader runs the
 bundled `skills/math-render/scripts/render.py` on the MusiXTeX caption
