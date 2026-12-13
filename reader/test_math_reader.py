@@ -24,7 +24,7 @@ from math_reader import (
     qt_message,
     reply_pages,
 )
-from PyQt6.QtCore import QEvent, qInstallMessageHandler, qWarning
+from PyQt6.QtCore import QEvent, qCritical, qInstallMessageHandler, qWarning
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -89,6 +89,29 @@ class ReaderTests(unittest.TestCase):
                 qWarning("Other Qt warning")
             self.assertNotIn("GPUInfo", errors.getvalue())
             self.assertIn("Other Qt warning", errors.getvalue())
+        finally:
+            qInstallMessageHandler(previous)
+
+    def test_offscreen_graphics_warnings(self):
+        unsupported = "This plugin does not support createPlatformVulkanInstance"
+        failed = "QVulkanInstance: Failed to initialize Vulkan"
+        previous = qInstallMessageHandler(qt_message)
+        try:
+            with (
+                patch.dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+                patch("sys.stderr", new_callable=io.StringIO) as errors,
+            ):
+                qWarning(unsupported)
+                qWarning(failed)
+                qWarning("GLX: No XCB Connection.")
+                self.assertEqual(errors.getvalue(), "")
+                qWarning("Another Vulkan warning")
+                qCritical(failed)
+                self.assertIn("Another Vulkan warning", errors.getvalue())
+                self.assertIn(failed, errors.getvalue())
+                os.environ["QT_QPA_PLATFORM"] = "wayland"
+                qWarning(unsupported)
+                self.assertIn(unsupported, errors.getvalue())
         finally:
             qInstallMessageHandler(previous)
 

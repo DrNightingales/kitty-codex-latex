@@ -30,6 +30,7 @@ from PyQt6.QtCore import (
     QSocketNotifier,
     Qt,
     QTimer,
+    QtMsgType,
     QUrl,
     qFormatLogMessage,
     qInstallMessageHandler,
@@ -657,7 +658,20 @@ class Reader(QWebEngineView):
             )
 
 
+OFFSCREEN_WARNINGS = (
+    "This plugin does not support createPlatformVulkanInstance",
+    "QVulkanInstance: Failed to initialize Vulkan",
+    "GLX: No XCB Connection.",
+)
+
+
 def qt_message(level, context, message):
+    if (
+        level == QtMsgType.QtWarningMsg
+        and message in OFFSCREEN_WARNINGS
+        and os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+    ):
+        return
     # Late Qt messages show through the reader's transparent background.
     if message != "GPUInfo not initialized on GpuInfoUpdate":
         print(qFormatLogMessage(level, context, message), file=sys.stderr, flush=True)
