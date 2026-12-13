@@ -1,4 +1,4 @@
 interface:
   display_name: "Math Render"
-  short_description: "Typeset equations for Codex CLI and the Kitty reader"
+  short_description: "Typeset equations and musical scores for Codex and Kitty"
   default_prompt: "Use $math-render to show a derivation in readable steps."

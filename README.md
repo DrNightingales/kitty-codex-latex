@@ -2,13 +2,13 @@
 
 [MIT license](LICENSE) · [Agent setup guide](AGENTS.md) · [Demo](reader/demo.md)
 
-Read typeset math in Codex CLI and open a finished reply in a scrollable
-Kitty overlay. Use either part on its own or install both.
+Read typeset math and short musical scores in Codex CLI. Open a finished
+reply in a scrollable Kitty overlay. Use either part on its own or install both.
 
 | Component | What you get |
 | --- | --- |
-| [Codex skill](skills/math-render/SKILL.md) | Transparent PNGs for complex formulas in chat. The Markdown alt text carries the LaTeX. |
-| [Kitty reader](reader/) | Pandoc converts Markdown to HTML and MathML. Qt draws the reply over the terminal. Browse older replies, jump to formulas, and copy LaTeX or code. |
+| [Codex skill](skills/math-render/SKILL.md) | Transparent PNGs with LaTeX or MusiXTeX in the alt text. |
+| [Kitty reader](reader/) | Pandoc converts Markdown to HTML and MathML. Qt draws the reply over the terminal. Browse older replies, jump to formulas or scores, and copy LaTeX or code. |
 
 The reader also accepts ordinary display LaTeX. It can reconstruct a formula
 after its PNG has disappeared. The default colors suit dark backgrounds.
@@ -33,10 +33,11 @@ The checker leaves your settings alone.
 | Both | [Kitty](https://sw.kovidgoyal.net/kitty/binary/), [Codex CLI](https://developers.openai.com/codex/cli/) on the same machine and Python 3.10 or later. Run `codex` and sign in on the destination machine. |
 | Reader | Linux, **Pandoc** with `--sandbox` and MathML output, PyQt6 and PyQt6-WebEngine with a recent Chromium engine. Automatic history needs readable `/proc` and local Codex JSONL logs. |
 | Chat PNGs | TeX Live with `latex`, `fix-cm`, `amsmath`, `amssymb`, `xcolor` and Computer Modern fonts, plus `dvisvgm`, `rsvg-convert` from librsvg and ImageMagick `magick` or `convert`. |
+| Musical scores | [MusiXTeX](https://ctan.org/pkg/musixtex) and its fonts, `latex`, `xcolor` and `dvisvgm`. Use `texlive-music` on Arch or CachyOS. Chat also needs the PNG tools above. |
 | Optional | `wl-paste` from wl-clipboard for manual Wayland clipboard input. Latin Modern Math, IBM Plex Sans and Fira Code Nerd Font Mono match the reader's CSS. Fontconfig falls back to installed fonts. |
 
-On Arch or CachyOS, the packages for both components are below. Review the
-list first. Install Codex CLI separately using the link above.
+The Arch and CachyOS command below covers both components for math.
+Add `texlive-music` for scores. Install Codex CLI separately using the link above.
 
 ```sh
 sudo pacman -S --needed kitty python pandoc-cli python-pyqt6 python-pyqt6-webengine \
@@ -134,7 +135,37 @@ per line. Only give it math you composed or reviewed. It disables shell escape.
 Split oversized formulas into steps. If your CLI cannot display local images
 or a command is unsupported, use standalone display LaTeX in the reader.
 
-## 5. Check the combined setup
+## 5. Typeset a short score
+
+For example, try two measures in four-four time. The first measure has
+four quarter notes. The second has a half note, a quarter rest and a
+quarter note.
+
+```sh
+python3 -IB check.py --score
+python3 -I skills/math-render/scripts/render.py --score <<'MUSIC'
+\generalmeter{\meterfrac44}\Notes\qa{cegh}\en\bar\Notes\ha{g}\qp\qa{e}\en
+MUSIC
+```
+
+Use one single-staff excerpt per line, up to 512 characters. The helper
+wraps each excerpt in `\startextract` and `\endextract`. The [skill guide](skills/math-render/SKILL.md#musical-scores)
+covers pitches, chords, rests and optional clef, key and meter settings.
+Split long passages at bar lines. The renderer does not check the beat count.
+
+Keep each Markdown image in its own paragraph. The reader runs the
+bundled `skills/math-render/scripts/render.py` on the MusiXTeX caption
+to make a fresh SVG. It needs that file even for a reader-only setup.
+It ignores the image path. To bound preview time and size, it tries up
+to six scores per reply within six seconds. If rendering fails or a limit
+is reached, the source stays visible. Formula-only use needs no music packages.
+
+A private TeX tree at `$XDG_DATA_HOME/kitty-codex-latex/texmf`
+(default `~/.local/share/kitty-codex-latex/texmf`) also works. The helper
+uses it only for scores. Keep the TeX Live directory layout for the macros,
+font metrics, Type 1 fonts and `musix.map`.
+
+## 6. Check the combined setup
 
 Start Codex in Kitty and try this prompt. Omit the skill name to test the
 automatic rule.
@@ -153,10 +184,10 @@ The controls below apply only while the reader is open.
 | `Space` / `b`, `Ctrl+D` / `Ctrl+U` | Move one page or half a page. |
 | `g` / `G`, `+` / `-` / `0` | Jump to the top or bottom, zoom in or out, reset zoom. |
 | `[` / `]` | Previous or next completed reply in this session. |
-| `n` / `p`, `f` / `F`, `x` / `X` | Next or previous heading, display formula or code block. |
+| `n` / `p`, `f` / `F`, `x` / `X` | Jump between headings, between formulas and scores, or between code blocks. |
 | `Tab` / `Shift+Tab` | Visit all three kinds in reading order. |
-| `Enter` | Copy the selection or current jump target. A formula copies as LaTeX. |
-| `v` / `Shift+V` | Select characters or whole logical lines. Extend with `j` / `k`. Each display formula counts as one item. |
+| `Enter` | Copy the selection or current jump target. Formulas and scores copy as TeX source. |
+| `v` / `Shift+V` | Select characters or whole logical lines. Extend with `j` / `k`. Each display formula or score counts as one item. |
 | Click a link | Open an HTTP(S) link in the default browser with `xdg-open`, or jump to a `#section` in the reply. Drag to select text instead. |
 | `y`, drag, Copy button | Copy a selection, copy on mouse release or copy the whole listing. |
 | `c` | Read Markdown from the Wayland clipboard. This replaces the preview. |
@@ -184,8 +215,11 @@ The controls below apply only while the reader is open.
   policy. Manual clipboard input is optional and separate from copy.
 
 The reader processes scrollback and local session text on this machine.
-It uses Pandoc's sandbox, strips images, and disables page scripts and
-external resources. It runs its own selection code in an isolated Qt context.
+It uses Pandoc's sandbox, strips supplied images and disables page scripts
+and external resources. Only the local helper generates score images.
+The helper checks each score command and argument before running LaTeX
+with shell escape disabled. The reader runs its selection code in an
+isolated Qt context.
 Treat local logs and cached PNGs as private.
 
 ## Updates, tests and removal
@@ -195,6 +229,7 @@ point into it. If you move it, regenerate the mapping and update the link.
 
 ```sh
 python3 -IB -m unittest discover -s reader -p test_math_reader.py
+python3 -IB -m unittest discover -s skills/math-render/scripts
 ```
 
 The tests use offscreen Qt, simulated terminal input and a mock clipboard.
