@@ -70,6 +70,7 @@ for (const code of document.querySelectorAll('pre > code')) {
 }
 
 function formulaText(math) {
+    if (math.matches('img.reader-score')) return math.alt;
     return math.querySelector('annotation[encoding="application/x-tex"]')?.textContent.trim()
         || math.querySelector('semantics > :first-child')?.textContent || math.textContent;
 }
@@ -150,7 +151,7 @@ function moveLines(delta) {
     const end = Math.max(anchor, next);
     for (let i = Math.min(focus, next); i <= Math.max(focus, next); i++) {
         const node = lines[i].first;
-        if (node.matches?.('math, pre > code > span')) {
+        if (node.matches?.('math, img.reader-score, pre > code > span')) {
             node.classList.toggle('reader-line', i >= start && i <= end);
         }
     }
@@ -288,7 +289,7 @@ shortcuts.innerHTML = [
     '<dt>Click link</dt><dd>Open in browser or jump to section</dd></dl></section>',
     '<section><h3>Jump next / previous</h3><dl>',
     '<dt>n / p</dt><dd>Heading</dd>',
-    '<dt>f / F</dt><dd>Display formula</dd>',
+    '<dt>f / F</dt><dd>Formula or score</dd>',
     '<dt>x / X</dt><dd>Code block</dd>',
     '<dt>Tab / Shift+Tab</dt><dd>All three</dd>',
     '<dt>Enter</dt><dd>Copy jump target</dd></dl></section>',
@@ -334,7 +335,7 @@ function scrollReader(x, y, absolute = false) {
 // can share the same scroll position, even when the whole reply fits.
 const jumpSelectors = {
     heading: 'h1,h2,h3,h4,h5,h6',
-    formula: 'math[display="block"]',
+    formula: 'math[display="block"], img.reader-score',
     code: '.reader-listing'
 };
 jumpSelectors.all = Object.values(jumpSelectors).join(',');

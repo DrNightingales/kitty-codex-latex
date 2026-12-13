@@ -27,7 +27,9 @@ Run commands from this repository's root.
 
 Run `python3 -IB check.py` for both parts or append `--only reader` or
 `--only skill`. The checker only writes temporary test data. Report missing
-requirements by component.
+requirements by component. For scores, add `--score` to the check. Keep
+the bundled renderer in place for the reader and check MusiXTeX and its
+fonts. Music support is optional for formula-only setups.
 
 - The reader needs Pandoc with sandbox and MathML support, PyQt6 and
   PyQt6-WebEngine. Use a Python 3.10+ interpreter that can import them with

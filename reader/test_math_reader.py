@@ -5,6 +5,7 @@ import json
 import os
 import pty
 import struct
+import subprocess
 import tempfile
 import termios
 import tty
@@ -143,6 +144,41 @@ class ReaderTests(unittest.TestCase):
         self.assertIn('href="https://example.org/one"', body)
         self.assertNotIn('href="https://example.org/two"', body)
 
+    def test_score_recovery_failure_leaves_source(self):
+        source = r"\Notes\qa{ceg}\en"
+        text = f"![MusiXTeX `{source}`](https://example.invalid/never.png)"
+        with patch(
+            "math_reader.score_svg", side_effect=subprocess.TimeoutExpired("score", 6)
+        ):
+            body = document(text)
+        self.assertIn(source, body)
+        self.assertNotIn("<img", body)
+
+    def test_score_jump_copy_and_layout(self):
+        source = r"\Notes\qa{cdef}\en"
+        text = f"$$x$$\n\n![MusiXTeX `{source}`](/missing.png)\n\n![other](https://example.invalid/x)"
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="40"><rect width="160" height="40"/></svg>'
+        with (
+            patch("math_reader.score_svg", return_value=svg) as render,
+            self.reader_session(text) as (reader, master, copy, wait_for),
+        ):
+            result = []
+            reader.page().runJavaScript(
+                "Array.from(document.images, img => img.naturalWidth)", 1, result.append
+            )
+            wait_for(lambda: bool(result))
+            self.assertEqual(result[0], [160])
+            self.assertEqual(render.call_args.args[0], source)
+            for keys, expected in [
+                (b"ff\r", source),
+                (b"F\r", "x"),
+                (b"fVky", "x\n" + source),
+            ]:
+                copy.reset_mock()
+                os.write(master, keys)
+                wait_for(lambda: copy.called)
+                copy.assert_called_once_with(expected)
+
     def test_web_link_dispatch(self):
         url = "https://example.org/a%20b?x=1&y=2#part"
         with (
@@ -204,7 +240,7 @@ class ReaderTests(unittest.TestCase):
 
     def test_section_link_fragments(self):
         text = "[Go](#caf%C3%A9)\n\n" + "Line\n\n" * 45 + "# Café"
-        with self.reader_session(text) as (reader, master, copy, wait_for):
+        with self.reader_session(text) as (reader, _master, _copy, wait_for):
             results = []
             reader.page().runJavaScript(
                 """(() => {
@@ -419,7 +455,7 @@ output
                     1,
                     result.append,
                 )
-                wait_for(lambda: bool(result))
+                wait_for(lambda result=result: bool(result))
                 self.assertEqual(result[0], [True] * 4)
             os.write(master, b"f\r")
             wait_for(lambda: copy.called)

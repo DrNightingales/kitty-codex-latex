@@ -46,6 +46,9 @@ td, th { padding: .3em .6em; border: 1px solid #444a73; }
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-thumb { background: #545c7e; border-radius: 3px; }
 figure { margin-inline: 0; }
+.reader-score { display: block; margin: auto; max-width: 100%; zoom: 2.4; }
+.reader-score.reader-line { background: #35558e; }
+.reader-score.reader-copied { outline: 2px solid #c3e88d; }
 ::selection { color: #ffffff; background: #35558e; }
 
 .reader-listing {

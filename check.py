@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent
 READER = ROOT / "reader/math_reader.py"
 RENDERER = ROOT / "skills/math-render/scripts/render.py"
 SAMPLE = r"\frac{1}{2}"
+SCORE = r"\generalmeter{\meterfrac44}\Notes\qa{cegh}\en\bar\Notes\ha{g}\qp\qa{e}\en"
 
 
 def tool(*names, path=None, optional=False):
@@ -25,7 +26,11 @@ def tool(*names, path=None, optional=False):
     return optional
 
 
-def check_skill():
+def image_alt(score):
+    return f"MusiXTeX `{SCORE}`" if score else "$$" + SAMPLE + "$$"
+
+
+def check_skill(score):
     renderer = runpy.run_path(str(RENDERER))
     path = renderer["TOOL_PATH"]
     checks = [tool(name, path=path) for name in ("latex", "dvisvgm", "rsvg-convert")]
@@ -34,15 +39,16 @@ def check_skill():
         return None
     with tempfile.TemporaryDirectory() as folder:
         try:
-            markdown = renderer["render"](SAMPLE, Path(folder))
+            example = SCORE if score else SAMPLE
+            markdown = renderer["render"](example, Path(folder), score=score)
             png = next(Path(folder).glob("*.png")).read_bytes()
         except (OSError, ValueError, subprocess.SubprocessError, StopIteration) as exc:
-            print("FAIL Formula rendering failed", exc)
+            print("FAIL Rendering failed", exc)
             return None
         if not (
             png.startswith(b"\x89PNG\r\n\x1a\n")
             and png[25:26] == b"\x06"
-            and markdown.startswith("![$$" + SAMPLE + "$$](")
+            and markdown.startswith(f"![{image_alt(score)}](")
         ):
             print("FAIL Expected an RGBA PNG with LaTeX alt text")
             return None
@@ -50,7 +56,7 @@ def check_skill():
         return markdown
 
 
-def check_reader(markdown):
+def check_reader(markdown, score):
     if sys.platform != "linux":
         print("FAIL Automatic history requires Linux /proc")
         return False
@@ -65,6 +71,12 @@ def check_reader(markdown):
     if not tool("pandoc", path=path):
         return False
     html = reader["document"](markdown)
+    if score:
+        if 'src="data:image/svg+xml;base64,' not in html or SCORE not in html:
+            print("FAIL Score recovery failed. Check MusiXTeX and its fonts.")
+            return False
+        print("OK   Reader recovered the score without a PNG")
+        return True
     if "<mfrac" not in html or SAMPLE not in html or "<img" in html:
         print("FAIL Pandoc did not recover MathML. Check --sandbox and MathML support.")
         return False
@@ -74,6 +86,7 @@ def check_reader(markdown):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--score", action="store_true", help="also test MusiXTeX")
     parser.add_argument(
         "--only", choices=["reader", "skill"], help="Check one component"
     )
@@ -89,13 +102,15 @@ def main():
         parser.error("--binding needs a Kitty key combination and the reader")
     ok = tool("kitty")
     ok = tool("codex") and ok
-    markdown = None
-    if args.only != "reader":
-        markdown = check_skill()
-        ok = bool(markdown) and ok
-    if args.only != "skill":
-        # The renderer's temporary directory is already gone.
-        ok = check_reader(markdown or "![$$" + SAMPLE + "$$](/missing.png)") and ok
+    for score in [False, True] if args.score else [False]:
+        markdown = None
+        if args.only != "reader":
+            markdown = check_skill(score)
+            ok = bool(markdown) and ok
+        if args.only != "skill":
+            # The renderer's temporary directory is already gone.
+            sample = markdown or f"![{image_alt(score)}](/missing.png)"
+            ok = check_reader(sample, score) and ok
     if ok and args.binding:
         print("\n# Optional line for kitty.conf")
         print(

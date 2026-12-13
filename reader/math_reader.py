@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+import time
 import tty
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -43,6 +44,12 @@ from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QApplication
 
 CSS = Path(__file__).with_suffix(".css").read_text()
+SCORE_RENDERER = (
+    Path(__file__).resolve().parents[1] / "skills/math-render/scripts/render.py"
+)
+SCORE_CAPTION = re.compile(
+    r'<figcaption(?: aria-hidden="true")?>MusiXTeX <code>([^<]{1,512})</code></figcaption>'
+)
 FORMAT = (
     "markdown-raw_tex-raw_html-raw_attribute-yaml_metadata_block"
     "+tex_math_single_backslash+autolink_bare_uris"
@@ -186,6 +193,40 @@ def mathml_flag():
     return "--math-method=mathml" if b"--math-method" in help_text else "--mathml"
 
 
+def score_svg(source, timeout):
+    return subprocess.check_output(
+        [sys.executable, "-IB", SCORE_RENDERER, "--score-svg"],
+        input=source.encode(),
+        stderr=subprocess.DEVNULL,
+        timeout=timeout,
+    )
+
+
+def render_scores(body):
+    """Rebuild only explicit score captions. Never load a supplied image URL."""
+    deadline = time.monotonic() + 6
+
+    def replace(match):
+        source = match[1]
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not source.isascii():
+            return match[0]
+        try:
+            svg = score_svg(source, remaining)
+        except (OSError, subprocess.SubprocessError):
+            return match[0]
+        # Bound the extra data passed to Qt's setHtml.
+        if not svg or len(svg) > 64 * 1024:
+            return match[0]
+        data = base64.b64encode(svg).decode("ascii")
+        return (
+            f'<img class="reader-score" alt="{html.escape(source)}" '
+            f'src="data:image/svg+xml;base64,{data}">'
+        )
+
+    return SCORE_CAPTION.sub(replace, body, count=6)
+
+
 @lru_cache(maxsize=8)
 def document(text):
     if len(text.encode()) > MAX_INPUT:
@@ -218,8 +259,10 @@ def document(text):
             + "</pre>"
         )
     body = re.sub(r"<img\b[^>]*>", "", body)
+    if "MusiXTeX" in body:
+        body = render_scores(body)
     return f"""<!doctype html><meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
     <style>{CSS}</style><body>{body}</body>"""
 
 
