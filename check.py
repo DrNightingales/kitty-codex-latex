@@ -13,7 +13,10 @@ ROOT = Path(__file__).resolve().parent
 READER = ROOT / "reader/math_reader.py"
 RENDERER = ROOT / "skills/math-render/scripts/render.py"
 SAMPLE = r"\frac{1}{2}"
-SCORE = r"\generalmeter{\meterfrac44}\Notes\qa{cegh}\en\bar\Notes\ha{g}\qp\qa{e}\en"
+SCORE = (
+    r"\setstaffs1{2}\setclef1{60}\Notes\ha{L}\sk\sk\sk\ha{N}|"
+    r"\zchar{-6}{\mf}\ibu0c2\qb0{cde}\tqu0f\ha{g}\en"
+)
 
 
 def tool(*names, path=None, optional=False):

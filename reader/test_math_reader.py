@@ -178,7 +178,7 @@ class ReaderTests(unittest.TestCase):
         self.assertNotIn("<img", body)
 
     def test_score_jump_copy_and_layout(self):
-        source = r"\Notes\qa{cdef}\en"
+        source = r"\setstaffs1{2}\setclef1{60}\Notes\ha{L}|\qa{ef}\en"
         text = f"$$x$$\n\n![MusiXTeX `{source}`](/missing.png)\n\n![other](https://example.invalid/x)"
         svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="40"><rect width="160" height="40"/></svg>'
         with (
