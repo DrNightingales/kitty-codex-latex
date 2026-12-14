@@ -1,4 +1,14 @@
 // Runs in Qt's isolated application world. Page scripts stay disabled.
+function showReaderImage(index, source) {
+    const slot = document.querySelector(`span[data-reader-image="${index}"]`);
+    if (!slot) return;
+    const image = new Image();
+    image.className = 'reader-image';
+    image.alt = slot.textContent;
+    image.onload = () => slot.replaceWith(image);
+    image.src = source;
+}
+
 function selectAt(x, y, extend) {
     const range = document.caretRangeFromPoint(x, y);
     if (!range) return;
