@@ -101,6 +101,29 @@ and scrollback to the reader. If you use a custom `CODEX_HOME`, make sure the
 Kitty process also sees it. A variable set only in an interactive shell may
 be missing from a GUI-launched Kitty.
 
+### Optional local images
+
+The reader shows image captions by default. To display screenshots and other
+local pictures too, append `--show-images` after the script path in the
+generated Kitty mapping, then reload Kitty. For example, the command at
+the end of the mapping might look like this:
+
+```sh
+/usr/bin/python3 -I /path/to/reader/math_reader.py --show-images
+```
+
+Use Markdown such as `![Settings](</tmp/Settings panel.png>)`. The reader
+accepts absolute paths, `file:///…` and `sandbox:/…` when the file exists
+on this machine. It supports PNG, JPEG, GIF and WebP through Qt's installed
+image plugins. It skips missing files, symlinks, remote URLs and supplied
+data URLs. A page can request up to eight local pictures with a combined
+limit of 12 MiB and 16 megapixels. Captions remain visible if loading fails.
+Standalone formulas and MusiXTeX scores still use their source captions.
+
+Enable this only for trusted replies and clipboard text. While enabled,
+opening a page can display local images named in its Markdown. Remove the
+flag to restore the default.
+
 ## 4. Add the Codex skill
 
 Link the bundled skill into the [user skill directory](https://developers.openai.com/codex/skills/).
@@ -215,8 +238,10 @@ The controls below apply only while the reader is open.
   policy. Manual clipboard input is optional and separate from copy.
 
 The reader processes scrollback and local session text on this machine.
-It uses Pandoc's sandbox, strips supplied images and disables page scripts
-and external resources. Only the local helper generates score images.
+It uses Pandoc's sandbox, removes supplied image tags and disables page
+scripts and external resources. With `--show-images`, the reader sends
+local raster data to the isolated Qt context. WebEngine still has no direct
+file or network access. Only the local helper generates score images.
 The helper checks each score command and argument before running LaTeX
 with shell escape disabled. The reader runs its selection code in an
 isolated Qt context.

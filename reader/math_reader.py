@@ -1,5 +1,6 @@
 """Show a completed local Codex reply in a Kitty graphics overlay."""
 
+import argparse
 import base64
 import html
 import json
@@ -7,6 +8,7 @@ import mmap
 import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -19,12 +21,14 @@ from concurrent.futures import ThreadPoolExecutor
 from fcntl import ioctl
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from PyQt6.QtCore import (
     QBuffer,
     QByteArray,
     QEvent,
     QIODevice,
+    QMimeDatabase,
     QProcess,
     QProcessEnvironment,
     QSocketNotifier,
@@ -35,7 +39,7 @@ from PyQt6.QtCore import (
     qFormatLogMessage,
     qInstallMessageHandler,
 )
-from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtGui import QColor, QImage, QImageReader
 from PyQt6.QtWebEngineCore import (
     QWebEnginePage,
     QWebEngineProfile,
@@ -228,8 +232,110 @@ def render_scores(body):
     return SCORE_CAPTION.sub(replace, body, count=6)
 
 
+CAPTION = re.compile(r"\s*<figcaption[^>]*>")
+
+
+def image_slots(body, images):
+    """Keep Pandoc captions and never pass a supplied image tag to WebEngine."""
+
+    def replace(match):
+        caption = CAPTION.match(body, match.end())
+        if caption:
+            start = caption.end()
+            if body.startswith(
+                ("<math ", '<span class="math ', "MusiXTeX <code>"), start
+            ):
+                return ""
+        alt = re.search(r' alt="([^"]*)"', match[0])
+        fallback = "" if caption or not alt else html.escape(html.unescape(alt[1]))
+        if images is None or len(images) >= 8:
+            return fallback
+        source = re.search(r' src="([^"]*)"', match[0])
+        if not source:
+            return fallback
+        path = local_image_path(html.unescape(source[1]))
+        if path is None:
+            return fallback
+        images.append(path)
+        return f'<span data-reader-image="{len(images)-1}">{fallback}</span>'
+
+    return re.sub(r"<img\b[^>]*>", replace, body)
+
+
+def local_image_path(source):
+    try:
+        url = urlsplit(source)
+        path = Path(unquote(url.path, errors="strict"))
+    except ValueError:
+        return None
+    if (
+        url.scheme not in ("", "file", "sandbox")
+        or url.netloc
+        or not path.is_absolute()
+        or "\0" in str(path)
+        or path.suffix.lower() not in IMAGE_FORMATS
+    ):
+        return None
+    return path
+
+
+IMAGE_FORMATS = {
+    ".png": b"png",
+    ".jpg": b"jpeg",
+    ".jpeg": b"jpeg",
+    ".webp": b"webp",
+    ".gif": b"gif",
+}
+
+
+def read_image(path, remaining):
+    """Bound both file I/O and decoded dimensions, skipping links and non-files."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return None
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= remaining:
+                return None
+            data = stream.read(info.st_size)
+    except OSError:
+        return None
+    kind = IMAGE_FORMATS[path.suffix.lower()]
+    if QMimeDatabase().mimeTypeForData(data[:512]).name() != "image/" + kind.decode():
+        return None
+    buffer = QBuffer()
+    buffer.setData(data)
+    buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+    reader = QImageReader(buffer, kind)
+    reader.setAutoDetectImageFormat(False)
+    size = reader.size()
+    if size.isEmpty():
+        return None
+    return kind.decode(), data, size.width() * size.height()
+
+
+def load_images(page, images):
+    # Keep raster data out of setHtml's 2 MiB limit and the reply cache.
+    remaining = 12 * 1024**2
+    pixels = 16_000_000
+    for index, path in enumerate(images):
+        result = read_image(path, remaining)
+        if not result:
+            continue
+        kind, data, area = result
+        remaining -= len(data)
+        if area > pixels:
+            continue
+        pixels -= area
+        encoded = base64.b64encode(data).decode("ascii")
+        page.runJavaScript(
+            f'showReaderImage({index}, "data:image/{kind};base64,{encoded}")', 1
+        )
+
+
 @lru_cache(maxsize=8)
-def document(text):
+def reply_page(text, show_images):
     if len(text.encode()) > MAX_INPUT:
         text = "This reply exceeds the 256 KiB preview limit."
     try:
@@ -259,21 +365,27 @@ def document(text):
             + html.escape(text)
             + "</pre>"
         )
-    body = re.sub(r"<img\b[^>]*>", "", body)
+    images = [] if show_images else None
+    body = image_slots(body, images)
     if "MusiXTeX" in body:
         body = render_scores(body)
-    return f"""<!doctype html><meta charset="utf-8">
+    page = f"""<!doctype html><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
     <style>{CSS}</style><body>{body}</body>"""
+    return page, tuple(images or ())
 
 
-def prepare(screen, demo=False):
+def document(text):
+    return reply_page(text, False)[0]
+
+
+def prepare(screen, demo=False, show_images=False):
     if demo:
         sample = Path(__file__).with_name("demo.md").read_text()
         return [sample], 0, iter(())
     history, index, older = match_reply(screen, open_sessions())
     if history:
-        document(history[index])
+        reply_page(history[index], show_images)
     return history, index, older
 
 
@@ -403,8 +515,9 @@ def pointer_result(result):
 
 
 class Reader(QWebEngineView):
-    def __init__(self, fd, history=None, index=0, *, initial=None):
+    def __init__(self, fd, history=None, index=0, *, initial=None, show_images=False):
         super().__init__()
+        self.show_images = show_images
         self.help_open = False
         self.visual = self.dragging = False
         self.buffer = b""
@@ -466,6 +579,7 @@ class Reader(QWebEngineView):
             QApplication.exit(1)
             return
         self.loaded = True
+        load_images(self.page(), self.images)
         self.frame.start(16)
         self.dispatch_events()
 
@@ -503,7 +617,8 @@ class Reader(QWebEngineView):
         self.input.setEnabled(False)
         self.frame.stop()
         self.copy_flash.stop()
-        self.setHtml(document(text))
+        page, self.images = reply_page(text, self.show_images)
+        self.setHtml(page)
 
     def keys(self):
         data = os.read(self.fd, 4096)
@@ -679,7 +794,15 @@ def qt_message(level, context, message):
 
 def main():
     qInstallMessageHandler(qt_message)
-    demo = sys.argv[1:] == ["--demo"]
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--demo", action="store_true")
+    parser.add_argument(
+        "--show-images",
+        action="store_true",
+        help="Display local raster images in Markdown",
+    )
+    args = parser.parse_args()
+    demo = args.demo
     screen = "" if demo or sys.stdin.isatty() else sys.stdin.read()
     # Make TeX Live's Latin Modern Math visible only to this reader.
     os.environ.setdefault(
@@ -697,9 +820,9 @@ def main():
         try:
             print("\033[?25lOpening math reader…", end="", flush=True)
             with ThreadPoolExecutor(max_workers=1) as pool:
-                initial = pool.submit(prepare, screen, demo)
+                initial = pool.submit(prepare, screen, demo, args.show_images)
                 app = QApplication(["math-reader"])
-                reader = Reader(fd, initial=initial)
+                reader = Reader(fd, initial=initial, show_images=args.show_images)
             print("\033[2J\033[H\033[?1016h\033[?1002h", end="", flush=True)
             app.exec()
             reader.close()

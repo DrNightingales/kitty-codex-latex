@@ -13,18 +13,23 @@ import unittest
 from contextlib import contextmanager
 from fcntl import ioctl
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from math_reader import (
     Reader,
     document,
+    load_images,
+    local_image_path,
     match_reply,
     parse_input,
     pointer_result,
     qt_message,
+    read_image,
+    reply_page,
     reply_pages,
 )
 from PyQt6.QtCore import QEvent, qCritical, qInstallMessageHandler, qWarning
+from PyQt6.QtGui import QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -126,7 +131,7 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(parse_input(b"\x1b"), ([], b"\x1b"))
 
     @contextmanager
-    def reader_session(self, text):
+    def reader_session(self, text, *, show_images=False):
         # Exercise Qt's actual text layout. Do not write to the real clipboard.
         with (
             patch.dict(
@@ -145,7 +150,7 @@ class ReaderTests(unittest.TestCase):
             self.addCleanup(os.close, slave)
             tty.setraw(slave)
             ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 23, 50, 1250, 805))
-            reader = Reader(slave, [text], 0)
+            reader = Reader(slave, [text], 0, show_images=show_images)
             try:
 
                 def wait_for(condition):
@@ -162,6 +167,90 @@ class ReaderTests(unittest.TestCase):
                 reader.deleteLater()
                 self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
+    def test_local_images_are_opt_in(self):
+        text = """![Screenshot](</tmp/окно 1.png>)
+
+![$$x^2$$](/tmp/formula.png)
+
+Inline ![A & B](file:///tmp/a%26b.jpg) and ![remote](https://example.org/a.png)
+"""
+        disabled = document(text)
+        self.assertNotIn("data-reader-image", disabled)
+        self.assertNotIn("/tmp/", disabled)
+        self.assertNotIn("<img", disabled)
+        self.assertIn("Screenshot", disabled)
+        enabled, images = reply_page(text, True)
+        self.assertEqual(images, (Path("/tmp/окно 1.png"), Path("/tmp/a&b.jpg")))
+        self.assertEqual(enabled.count("data-reader-image="), 2)
+        self.assertIn("A &amp; B", enabled)
+        self.assertIn("remote", enabled)
+        self.assertNotIn("https://example.org", enabled)
+        for page in [disabled, enabled]:
+            self.assertEqual(page.count("<math "), 1)
+            self.assertIn("x^2", page)
+        self.assertEqual(document(text), disabled)
+
+    def test_local_image_paths(self):
+        for source in (
+            "//host/a.png",
+            "file://host/a.jpg",
+            "https://host/path.png",
+            "data:image/png;base64,AAAA",
+            "/tmp/bad%00.png",
+            "/tmp/a.svg",
+            "relative.png",
+            "/tmp/%FF.png",
+        ):
+            with self.subTest(source=source):
+                self.assertIsNone(local_image_path(source))
+        self.assertEqual(
+            local_image_path("sandbox:/mnt/data/a.WEBP"), Path("/mnt/data/a.WEBP")
+        )
+        _, images = reply_page(" ".join(f"![x](/tmp/{i}.gif)" for i in range(10)), True)
+        self.assertEqual(len(images), 8)
+
+    def test_local_image_in_webengine(self):
+        path = self.root / "sample file.png"
+        image = QImage(3, 2, QImage.Format.Format_RGB32)
+        image.fill(0)
+        self.assertTrue(image.save(str(path)))
+        text = f"![Caption](<{path}>)\n\n![$$x^2$$](<{path}>)"
+        with self.reader_session(text, show_images=True) as (reader, _, _, wait_for):
+            results = []
+
+            def loaded():
+                reader.page().runJavaScript(
+                    "Array.from(document.images, img => img.naturalWidth)",
+                    1,
+                    results.append,
+                )
+                return results and results[-1] == [3]
+
+            wait_for(loaded)
+
+    def test_image_limits_and_fallback(self):
+        missing = self.root / "missing.png"
+        link = self.root / "link.png"
+        target = self.root / "large.png"
+        target.write_bytes(b"not an image")
+        link.symlink_to(target)
+        pipe = self.root / "pipe.png"
+        os.mkfifo(pipe)
+        with patch("math_reader.QImageReader") as decoder:
+            for path in (missing, link, pipe, target):
+                self.assertIsNone(read_image(path, 8))
+            decoder.assert_not_called()
+        page = Mock()
+        with patch(
+            "math_reader.read_image",
+            side_effect=[None, ("png", b"a", 10_000_000), ("jpeg", b"b", 7_000_000)],
+        ) as read:
+            load_images(page, [missing, target, target])
+        self.assertEqual(read.call_args.args[1], 12 * 1024**2 - 1)
+        page.runJavaScript.assert_called_once_with(
+            'showReaderImage(1, "data:image/png;base64,YQ==")', 1
+        )
+
     def test_bare_link_outside_code(self):
         body = document("https://example.org/one and `https://example.org/two`")
         self.assertIn('href="https://example.org/one"', body)
@@ -176,6 +265,14 @@ class ReaderTests(unittest.TestCase):
             body = document(text)
         self.assertIn(source, body)
         self.assertNotIn("<img", body)
+
+    def test_local_score_uses_only_the_recovered_svg(self):
+        source = r"\Notes\qa{ceg}\en"
+        with patch("math_reader.score_svg", return_value=b"<svg/>"):
+            body, images = reply_page(f"![MusiXTeX `{source}`](/tmp/score.png)", True)
+        self.assertEqual(images, ())
+        self.assertIn('class="reader-score"', body)
+        self.assertNotIn("score.png", body)
 
     def test_score_jump_copy_and_layout(self):
         source = r"\Notes\qa{cdef}\en"
