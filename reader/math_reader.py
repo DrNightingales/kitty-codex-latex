@@ -99,6 +99,45 @@ def open_sessions():
     return found
 
 
+class SessionReply(str):
+    """Keep Markdown as text for matching, with the originating turn's directory."""
+
+    def __new__(cls, text, cwd):
+        reply = super().__new__(cls, text)
+        reply.cwd = cwd
+        return reply
+
+
+def reply_directory(log, before):
+    # The turn may start on a previous history page. Skip tool payloads.
+    while before > 0:
+        end = before - 1
+        start = log.rfind(b"\n", 0, end) + 1
+        before = start
+        header = log[start : min(start + 128, end)]
+        if b'"turn_context"' not in header and b'"session_meta"' not in header:
+            continue
+        try:
+            event = json.loads(log[start:end])
+        except (ValueError, RecursionError):
+            continue
+        match event:
+            case {
+                "type": "turn_context" | "session_meta",
+                "payload": {"cwd": str(cwd)},
+            }:
+                if Path(cwd).is_absolute() and "\0" not in cwd:
+                    return Path(cwd)
+                return None
+    return None
+
+
+def session_reply(log, start, text):
+    if "![" in text:
+        return SessionReply(text, reply_directory(log, start))
+    return text
+
+
 def replies(log, start, end):
     # Assign a record to the page containing its first byte, even if it
     # crosses a page boundary. Skip large image/tool records without decoding.
@@ -124,7 +163,7 @@ def replies(log, start, end):
                         "last_agent_message": str(text),
                     },
                 } if text.strip():
-                    yield text
+                    yield session_reply(log, start, text)
         start = stop + 1
 
 
@@ -235,7 +274,7 @@ def render_scores(body):
 CAPTION = re.compile(r"\s*<figcaption[^>]*>")
 
 
-def image_slots(body, images):
+def image_slots(body, images, cwd):
     """Keep Pandoc captions and never pass a supplied image tag to WebEngine."""
 
     def replace(match):
@@ -253,7 +292,7 @@ def image_slots(body, images):
         source = re.search(r' src="([^"]*)"', match[0])
         if not source:
             return fallback
-        path = local_image_path(html.unescape(source[1]))
+        path = local_image_path(html.unescape(source[1]), cwd)
         if path is None:
             return fallback
         images.append(path)
@@ -262,7 +301,7 @@ def image_slots(body, images):
     return re.sub(r"<img\b[^>]*>", replace, body)
 
 
-def local_image_path(source):
+def local_image_path(source, cwd=None):
     try:
         url = urlsplit(source)
         path = Path(unquote(url.path, errors="strict"))
@@ -271,11 +310,14 @@ def local_image_path(source):
     if (
         url.scheme not in ("", "file", "sandbox")
         or url.netloc
-        or not path.is_absolute()
         or "\0" in str(path)
         or path.suffix.lower() not in IMAGE_FORMATS
     ):
         return None
+    if not path.is_absolute():
+        if url.scheme or cwd is None or ".." in path.parts:
+            return None
+        path = cwd / path
     return path
 
 
@@ -334,8 +376,12 @@ def load_images(page, images):
         )
 
 
-@lru_cache(maxsize=8)
 def reply_page(text, show_images):
+    return render_page(str(text), show_images, getattr(text, "cwd", None))
+
+
+@lru_cache(maxsize=8)
+def render_page(text, show_images, cwd):
     if len(text.encode()) > MAX_INPUT:
         text = "This reply exceeds the 256 KiB preview limit."
     try:
@@ -366,7 +412,7 @@ def reply_page(text, show_images):
             + "</pre>"
         )
     images = [] if show_images else None
-    body = image_slots(body, images)
+    body = image_slots(body, images, cwd)
     if "MusiXTeX" in body:
         body = render_scores(body)
     page = f"""<!doctype html><meta charset="utf-8">

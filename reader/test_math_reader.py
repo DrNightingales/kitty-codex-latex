@@ -190,6 +190,26 @@ Inline ![A & B](file:///tmp/a%26b.jpg) and ![remote](https://example.org/a.png)
             self.assertIn("x^2", page)
         self.assertEqual(document(text), disabled)
 
+    def test_relative_images_follow_the_reply_directory(self):
+        text = "![Chart](<outputs/plot 1.png>)\n\n![Other](../other.png)"
+        path = self.root / "turns"
+        with path.open("w") as stream:
+            for event, cwd in [("session_meta", "/first"), ("turn_context", "/second")]:
+                print(json.dumps({"type": event, "payload": {"cwd": cwd}}), file=stream)
+                payload = {"type": "task_complete", "last_agent_message": text}
+                print(
+                    json.dumps({"type": "event_msg", "payload": payload}), file=stream
+                )
+        for size in (32, path.stat().st_size):
+            pages = list(reply_pages(path, page_size=size))
+            first, second = [reply for page in reversed(pages) for reply in page]
+            for reply, cwd in [(first, "/first"), (second, "/second")]:
+                page, paths = reply_page(reply, True)
+                self.assertEqual(paths, (Path(cwd) / "outputs/plot 1.png",))
+                self.assertEqual(page.count("data-reader-image="), 1)
+                self.assertEqual(reply_page(reply, False)[1], ())
+        self.assertEqual(reply_page(text, True)[1], ())
+
     def test_local_image_paths(self):
         for source in (
             "//host/a.png",
@@ -203,6 +223,8 @@ Inline ![A & B](file:///tmp/a%26b.jpg) and ![remote](https://example.org/a.png)
         ):
             with self.subTest(source=source):
                 self.assertIsNone(local_image_path(source))
+        for source in ("../a.jpg", "%2e%2e/a.jpg", "file:a.jpg", "//host/a.jpg"):
+            self.assertIsNone(local_image_path(source, self.root))
         self.assertEqual(
             local_image_path("sandbox:/mnt/data/a.WEBP"), Path("/mnt/data/a.WEBP")
         )

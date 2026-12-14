@@ -112,8 +112,12 @@ the end of the mapping might look like this:
 /usr/bin/python3 -I /path/to/reader/math_reader.py --show-images
 ```
 
-Use Markdown such as `![Settings](</tmp/Settings panel.png>)`. The reader
-accepts absolute paths, `file:///…` and `sandbox:/…` when the file exists
+Use Markdown such as `![Settings](</tmp/Settings panel.png>)`. For a reply
+from session history, the reader resolves `![Chart](outputs/chart.png)`
+against the working directory recorded for that turn. It falls back to the
+session directory if needed. Relative paths with `..` are skipped. For pasted
+Markdown or replies without a recorded directory, use an absolute path.
+The reader also accepts `file:///…` and `sandbox:/…` when the file exists
 on this machine. It supports PNG, JPEG, GIF and WebP through Qt's installed
 image plugins. It skips missing files, symlinks, remote URLs and supplied
 data URLs. A page can request up to eight local pictures with a combined
